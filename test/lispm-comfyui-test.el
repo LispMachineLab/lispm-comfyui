@@ -108,11 +108,18 @@ Whole numbers are integers, as JSON does not tell 8 from 8.0."
       (should (string-search "Workflows" (buffer-string)))
       (should (string-search "  • beta\n" (buffer-string)))
       (should (equal (get-text-property (point) 'lispm-comfyui-workflow) "beta.json"))
-      (let ((first (text-property-not-all (point-min) (point-max)
-                                          'lispm-comfyui-workflow nil)))
+      (let* ((first (text-property-not-all (point-min) (point-max)
+                                           'lispm-comfyui-workflow nil))
+             (first-eol (save-excursion (goto-char first) (line-end-position))))
         (should (get-text-property first 'mouse-face))
         (should-not (eq (get-text-property first 'mouse-face)
-                        (get-text-property (point) 'mouse-face))))
+                        (get-text-property (point) 'mouse-face)))
+        ;; `mouse-face' stops strictly before the newline so hover highlight
+        ;; neither merges across workflow lines nor bleeds onto the next row,
+        ;; while clicking past EOL still resolves the row's workflow.
+        (should (= (next-single-property-change first 'mouse-face) first-eol))
+        (should-not (get-text-property first-eol 'mouse-face))
+        (should (equal (get-text-property first-eol 'lispm-comfyui-workflow) "alpha.json")))
       (should-not lispm-comfyui--workflows-timer))
     (call-interactively (keymap-lookup lispm-comfyui-mode-map "w"))
     (should (eq (selected-window) sidebar))
