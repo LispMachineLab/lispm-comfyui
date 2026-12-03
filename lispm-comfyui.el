@@ -4,7 +4,7 @@
 
 ;; Author: Ryan.K
 ;; URL: https://github.com/LispMachineLab/lispm-comfyui
-;; Version: 0.5.4
+;; Version: 0.5.5
 ;; Package-Requires: ((emacs "30.1") (lispm-ui "0.12.0") (websocket "1.15"))
 ;; Keywords: multimedia, tools
 ;; SPDX-License-Identifier: AGPL-3.0-or-later
@@ -1845,6 +1845,19 @@ as `lispm-comfyui--runs' holds."
 (defvar-local lispm-comfyui--workflows-drawn nil
   "The state last drawn in this sidebar.")
 
+(defun lispm-comfyui--workflow-line (entry current-name)
+  "Return the propertized sidebar line for workflow ENTRY given CURRENT-NAME."
+  (let* ((active-p (equal current-name entry))
+         (label (concat (if active-p "  • " "    ")
+                        (replace-regexp-in-string "[\n\r\t]+" " "
+                                                  (file-name-sans-extension entry)))))
+    (concat (propertize label
+                        'lispm-comfyui-workflow entry
+                        'mouse-face (list 'highlight)
+                        'help-echo entry
+                        'face (and active-p 'bold))
+            (propertize "\n" 'lispm-comfyui-workflow entry))))
+
 (defun lispm-comfyui--workflows-draw ()
   "Draw the library's names, marking the workflow in the main window."
   (let* ((inhibit-read-only t)
@@ -1863,12 +1876,7 @@ as `lispm-comfyui--runs' holds."
         (when lispm-comfyui--workflows-status
           (insert "  " (replace-regexp-in-string "[\n\r\t]+" " " lispm-comfyui--workflows-status) "\n"))
         (dolist (entry lispm-comfyui--workflows-names)
-          (insert (propertize (concat (if (equal name entry) "  • " "    ")
-                                     (replace-regexp-in-string "[\n\r\t]+" " " (file-name-sans-extension entry))
-                                     "\n")
-                              'lispm-comfyui-workflow entry
-                              'mouse-face (list 'highlight) 'help-echo entry
-                              'face (and (equal name entry) 'bold))))
+          (insert (lispm-comfyui--workflow-line entry name)))
         (unless (or lispm-comfyui--workflows-status lispm-comfyui--workflows-names)
           (insert "  No workflows in the library.\n"))
         (goto-char (point-min))
