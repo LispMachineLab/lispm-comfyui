@@ -19,7 +19,7 @@ and works in any Emacs 30.1 or later that draws SVG.  In code, the prefix is ~li
   passes WebSockets on; ~lispm-comfyui-headers~ adds what such a proxy asks for, as a password.
 - *websocket*, Emacs's WebSocket client, from GNU ELPA, over which the server tells what it runs.
   The App Store installs it, as package.el does.
-- *lispm-kit*, [[https://github.com/LispMachineLab/lispm-kit][LispM Kit]], with which the window declares each command once: its keys, its menu
+- *lispm-kit*, [[https://github.com/LispMachineLab/lispm-ui][LispM UI]] (=lispm-kit=), with which the window declares each command once: its keys, its menu
   item and, for the main ones, the words of a button.  The App Store installs it first.
 - *lispm-ui*, [[https://github.com/LispMachineLab/lispm-ui][LispM UI]], which draws the settings' form and the dialog an image to upload is chosen
   in, in any Emacs, as LispM draws its dialogs.  The App Store installs it first.
