@@ -1444,5 +1444,22 @@ uses LispM UI's file dialog."
                     :type 'user-error)
       (should (= (length alerts) 2)))))
 
+(ert-deftest lispm-comfyui-test-canvas-accessors ()
+  "Public canvas accessors report workflow name, root graph, and modified state."
+  (lispm-comfyui-test--with-canvas
+    (let ((buf (current-buffer)))
+      (should (null (lispm-comfyui-canvas-name)))
+      (should (eq (lispm-comfyui-canvas-root) lispm-comfyui--root))
+      (should-not (lispm-comfyui-canvas-modified-p))
+      (setq lispm-comfyui--name "portrait.json"
+            lispm-comfyui--modified t)
+      (should (equal (lispm-comfyui-canvas-name) "portrait.json"))
+      (should (eq (lispm-comfyui-canvas-modified-p) t))
+      (with-temp-buffer
+        (should (equal (lispm-comfyui-canvas-name buf) "portrait.json"))
+        (should (eq (lispm-comfyui-canvas-root buf)
+                    (buffer-local-value 'lispm-comfyui--root buf)))
+        (should (eq (lispm-comfyui-canvas-modified-p buf) t))))))
+
 (provide 'lispm-comfyui-test)
 ;;; lispm-comfyui-test.el ends here
