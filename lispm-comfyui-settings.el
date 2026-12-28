@@ -42,10 +42,14 @@
 
 (defvar lispm-comfyui-dark)
 (defvar lispm-comfyui-font)
-(declare-function lispm-comfyui--canvas-buffers "lispm-comfyui")
-(declare-function lispm-comfyui-reload "lispm-comfyui")
-(declare-function lispm-comfyui--draw "lispm-comfyui")
-(declare-function lispm-comfyui--refresh-workflows "lispm-comfyui")
+(declare-function lispm-comfyui--canvas-buffers "lispm-comfyui-view" ())
+(declare-function lispm-comfyui--draw "lispm-comfyui-view" ())
+(declare-function lispm-comfyui-reload "lispm-comfyui-workflows" (&rest _))
+(declare-function lispm-comfyui--refresh-workflows "lispm-comfyui-workflows" ())
+(autoload 'lispm-comfyui--canvas-buffers "lispm-comfyui-view")
+(autoload 'lispm-comfyui--draw "lispm-comfyui-view")
+(autoload 'lispm-comfyui-reload "lispm-comfyui-workflows" nil t)
+(autoload 'lispm-comfyui--refresh-workflows "lispm-comfyui-workflows")
 
 (defconst lispm-comfyui-settings-title "LispM-ComfyUI Settings"
   "The title of the settings' form.")

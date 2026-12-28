@@ -39,12 +39,6 @@
 
 ;;;; Running
 
-(defun lispm-comfyui--canvas-buffers ()
-  "The buffers showing workflows."
-  (seq-filter (lambda (buffer)
-                (eq (buffer-local-value 'major-mode buffer) 'lispm-comfyui-mode))
-              (buffer-list)))
-
 (defun lispm-comfyui--run-of (prompt-id)
   "The buffer and run of PROMPT-ID, (BUFFER . RUN), or nil."
   (cl-loop for buffer in (lispm-comfyui--canvas-buffers)

@@ -171,6 +171,12 @@ prompt, strings, 12:5 for one inside a subgraph, to files.")
 BUFFER defaults to the current buffer."
   (and (buffer-local-value 'lispm-comfyui--modified (or buffer (current-buffer))) t))
 
+(defun lispm-comfyui--canvas-buffers ()
+  "The buffers showing workflows."
+  (seq-filter (lambda (buffer)
+                (eq (buffer-local-value 'major-mode buffer) 'lispm-comfyui-mode))
+              (buffer-list)))
+
 ;;;; The node types
 
 (defun lispm-comfyui--types ()
