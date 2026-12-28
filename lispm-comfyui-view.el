@@ -43,6 +43,7 @@
 (require 'lispm-comfyui-settings)
 
 (declare-function lispm-comfyui--workflows-ensure "lispm-comfyui-workflows" (&optional refresh))
+(autoload 'lispm-comfyui--workflows-ensure "lispm-comfyui-workflows")
 
 ;; An Emacs built without images, as one running tests, has none.
 (declare-function image-flush "image.c" (spec &optional frame))

@@ -39,6 +39,7 @@
 (require 'lispm-comfyui-view)
 
 (declare-function lispm-comfyui-mode "lispm-comfyui" ())
+(autoload 'lispm-comfyui-mode "lispm-comfyui" nil t)
 
 ;;;; Workflows
 
