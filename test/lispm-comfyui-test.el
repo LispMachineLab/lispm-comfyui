@@ -1444,5 +1444,57 @@ uses LispM UI's file dialog."
                     :type 'user-error)
       (should (= (length alerts) 2)))))
 
+(ert-deftest lispm-comfyui-test-canvas-accessors ()
+  "Public canvas accessors report workflow name, root graph, and modified state."
+  (lispm-comfyui-test--with-canvas
+    (let ((buf (current-buffer)))
+      (should (null (lispm-comfyui-canvas-name)))
+      (should (eq (lispm-comfyui-canvas-root) lispm-comfyui--root))
+      (should-not (lispm-comfyui-canvas-modified-p))
+      (setq lispm-comfyui--name "portrait.json"
+            lispm-comfyui--modified t)
+      (should (equal (lispm-comfyui-canvas-name) "portrait.json"))
+      (should (eq (lispm-comfyui-canvas-modified-p) t))
+      (with-temp-buffer
+        (should (equal (lispm-comfyui-canvas-name buf) "portrait.json"))
+        (should (eq (lispm-comfyui-canvas-root buf)
+                    (buffer-local-value 'lispm-comfyui--root buf)))
+        (should (eq (lispm-comfyui-canvas-modified-p buf) t))))))
+
+(ert-deftest lispm-comfyui-test-workflows-standalone-autoload ()
+  "Requiring `lispm-comfyui-workflows' standalone autoloads `lispm-comfyui-mode'."
+  (let* ((emacs (expand-file-name invocation-name invocation-directory))
+         (expr (format
+                "(progn
+                   (setq load-path '%S)
+                   (require 'lispm-comfyui-workflows)
+                   (cl-letf (((symbol-function 'lispm-comfyui-types-of-server) #'ignore)
+                             ((symbol-function 'lispm-comfyui-list-workflows) #'ignore))
+                     (lispm-comfyui-new)
+                     (unless (derived-mode-p 'lispm-comfyui-mode)
+                       (error \"Expected lispm-comfyui-mode, got %%s\" major-mode))))"
+                load-path))
+         (output (with-temp-buffer
+                   (let ((status (call-process emacs nil t nil "-Q" "--batch" "--eval" expr)))
+                     (cons status (buffer-string))))))
+    (should (equal (car output) 0))))
+
+(ert-deftest lispm-comfyui-test-settings-standalone-redraw ()
+  "Requiring `lispm-comfyui-workflows' supports `lispm-comfyui-settings--redraw-workflows'."
+  (let* ((emacs (expand-file-name invocation-name invocation-directory))
+         (expr (format
+                "(progn
+                   (setq load-path '%S)
+                   (require 'lispm-comfyui-workflows)
+                   (cl-letf (((symbol-function 'lispm-comfyui-types-of-server) #'ignore)
+                             ((symbol-function 'lispm-comfyui-list-workflows) #'ignore))
+                     (lispm-comfyui-settings--redraw-workflows)
+                     (lispm-comfyui-settings--redraw-workflows t)))"
+                load-path))
+         (output (with-temp-buffer
+                   (let ((status (call-process emacs nil t nil "-Q" "--batch" "--eval" expr)))
+                     (cons status (buffer-string))))))
+    (should (equal (car output) 0))))
+
 (provide 'lispm-comfyui-test)
 ;;; lispm-comfyui-test.el ends here

@@ -314,6 +314,170 @@ NODE made anew if a slot was."
              (index (lispm-comfyui-subgraph-add-slot root subgraph which name type)))
         (cons (lispm-comfyui-subgraph-io-node subgraph which) index)))))
 
+(cl-defstruct (lispm-comfyui-tools--ctx (:constructor lispm-comfyui-tools--ctx-create) (:copier nil))
+  "Mutable batch-edit context for `lispm-comfyui-tools-apply'."
+  root server types references added done)
+
+(defun lispm-comfyui-tools--ctx-resolve (ctx operation key)
+  "Resolve node reference KEY of OPERATION within CTX."
+  (lispm-comfyui-tools--resolve (lispm-comfyui-tools--ctx-root ctx)
+                                (lispm-comfyui-tools--ctx-references ctx)
+                                (alist-get key operation)))
+
+(defun lispm-comfyui-tools--op-add (ctx operation)
+  "Apply an \"add\" OPERATION in CTX."
+  (let* ((root (lispm-comfyui-tools--ctx-root ctx))
+         (types (lispm-comfyui-tools--ctx-types ctx))
+         (references (lispm-comfyui-tools--ctx-references ctx))
+         (name (alist-get 'type operation))
+         (type (or (and (gethash name types) name)
+                   (when-let* ((subgraph (seq-find (lambda (s) (equal (lispm-comfyui-subgraph-name s) name))
+                                                   (lispm-comfyui-graph-subgraphs root))))
+                     (lispm-comfyui-subgraph-id subgraph))
+                   name))
+         (graph (if (alist-get 'in operation)
+                    (car (lispm-comfyui-tools--resolve
+                          root references (format "%s:in" (alist-get 'in operation))))
+                  root))
+         (node (lispm-comfyui-graph-add-node graph types type)))
+    (when-let* ((title (alist-get 'title operation)))
+      (setf (lispm-comfyui-node-title node) title))
+    (when-let* ((ref (alist-get 'ref operation)))
+      (puthash ref (cons graph node) references))
+    (pcase-dolist (`(,wname . ,value) (alist-get 'values operation))
+      (lispm-comfyui-set-widget node types (symbol-name wname) value))
+    (push (cons graph node) (lispm-comfyui-tools--ctx-added ctx))
+    (push (format "added #%s%s %s%s"
+                  (if (alist-get 'in operation) (format "%s:" (alist-get 'in operation)) "")
+                  (lispm-comfyui-node-id node) name
+                  (if (alist-get 'ref operation) (format " as %s" (alist-get 'ref operation)) ""))
+          (lispm-comfyui-tools--ctx-done ctx))))
+
+(defun lispm-comfyui-tools--op-connect (ctx operation)
+  "Apply a \"connect\" OPERATION in CTX."
+  (pcase-let* ((root (lispm-comfyui-tools--ctx-root ctx))
+               (types (lispm-comfyui-tools--ctx-types ctx))
+               (`(,graph . ,from) (lispm-comfyui-tools--ctx-resolve ctx operation 'from_node))
+               (`(,to-graph . ,to) (lispm-comfyui-tools--ctx-resolve ctx operation 'to_node))
+               (output (alist-get 'from_output operation))
+               (input (alist-get 'to_input operation)))
+    (unless (eq graph to-graph)
+      (signal 'lispm-comfyui-error
+              (list "Linked nodes must be in the same graph: link through a subgraph's in or out")))
+    ;; A subgraph's input or output named anew is made.
+    (when (eql (lispm-comfyui-node-id from) lispm-comfyui-input-node)
+      (let ((made (lispm-comfyui-tools--io-slot
+                   root graph from (format "%s" (or output input))
+                   (lispm-comfyui-input-type to types (lispm-comfyui-ensure-input to types input))
+                   'input)))
+        (setq from (car made) output (cdr made))))
+    (when (eql (lispm-comfyui-node-id to) lispm-comfyui-output-node)
+      (let* ((index (if (integerp output) output (lispm-comfyui-output-index from output)))
+             (made (lispm-comfyui-tools--io-slot
+                    root graph to (format "%s" input)
+                    (lispm-comfyui-slot-type (nth (or index 0) (lispm-comfyui-node-outputs from)))
+                    'output)))
+        (setq to (car made))))
+    (lispm-comfyui-graph-connect graph types from (if (stringp output) output (or output 0)) to input)
+    (push (format "linked %s.%s to %s.%s" (alist-get 'from_node operation) (or output 0)
+                  (alist-get 'to_node operation) input)
+          (lispm-comfyui-tools--ctx-done ctx))))
+
+(defun lispm-comfyui-tools--op-subgraph (ctx operation)
+  "Apply a \"subgraph\" OPERATION in CTX."
+  (let* ((root (lispm-comfyui-tools--ctx-root ctx))
+         (references (lispm-comfyui-tools--ctx-references ctx))
+         (places (mapcar (lambda (value) (lispm-comfyui-tools--resolve root references value))
+                         (alist-get 'nodes operation)))
+         (graph (car (car places))))
+    (unless (and places (seq-every-p (lambda (place) (eq (car place) graph)) places))
+      (signal 'lispm-comfyui-error (list "A subgraph is made of nodes of one graph")))
+    (let ((node (lispm-comfyui-graph-convert-to-subgraph
+                 graph (lispm-comfyui-tools--ctx-server ctx)
+                 (mapcar #'cdr places) (alist-get 'name operation))))
+      (when-let* ((ref (alist-get 'ref operation)))
+        (puthash ref (cons graph node) references))
+      (push (format "made the subgraph node #%s" (lispm-comfyui-node-id node))
+            (lispm-comfyui-tools--ctx-done ctx)))))
+
+(defun lispm-comfyui-tools--apply-op (ctx operation)
+  "Dispatch a single OPERATION in CTX."
+  (let ((op (alist-get 'op operation))
+        (types (lispm-comfyui-tools--ctx-types ctx)))
+    (pcase op
+      ("add" (lispm-comfyui-tools--op-add ctx operation))
+      ("connect" (lispm-comfyui-tools--op-connect ctx operation))
+      ("subgraph" (lispm-comfyui-tools--op-subgraph ctx operation))
+      ("set"
+       (let ((node (cdr (lispm-comfyui-tools--ctx-resolve ctx operation 'node))))
+         (lispm-comfyui-set-widget node types (alist-get 'name operation) (alist-get 'value operation))
+         (push (format "set %s %s" (alist-get 'node operation) (alist-get 'name operation))
+               (lispm-comfyui-tools--ctx-done ctx))))
+      ("disconnect"
+       (pcase-let* ((`(,graph . ,node) (lispm-comfyui-tools--ctx-resolve ctx operation 'node))
+                    (index (or (lispm-comfyui-input-index node (alist-get 'input operation))
+                               (signal 'lispm-comfyui-error
+                                       (list (format "Node %s has no input %s"
+                                                     (alist-get 'node operation)
+                                                     (alist-get 'input operation)))))))
+         (lispm-comfyui-graph-disconnect graph node index)
+         (push (format "unlinked %s.%s" (alist-get 'node operation) (alist-get 'input operation))
+               (lispm-comfyui-tools--ctx-done ctx))))
+      ("remove"
+       (pcase-let ((`(,graph . ,node) (lispm-comfyui-tools--ctx-resolve ctx operation 'node)))
+         (lispm-comfyui-remove-node graph node)
+         (setf (lispm-comfyui-tools--ctx-added ctx)
+               (seq-remove (lambda (entry) (eq (cdr entry) node))
+                           (lispm-comfyui-tools--ctx-added ctx)))
+         (push (format "removed %s" (alist-get 'node operation))
+               (lispm-comfyui-tools--ctx-done ctx))))
+      ("mode"
+       (let ((node (cdr (lispm-comfyui-tools--ctx-resolve ctx operation 'node)))
+             (mode (alist-get 'mode operation)))
+         (setf (lispm-comfyui-node-mode node)
+               (pcase mode ("bypass" 4) ("mute" 2) ("normal" 0)
+                      (_ (signal 'lispm-comfyui-error
+                                 (list (format "A mode is normal, bypass or mute, not %s" mode))))))
+         (push (format "made %s %s" (alist-get 'node operation) mode)
+               (lispm-comfyui-tools--ctx-done ctx))))
+      ("title"
+       (let ((node (cdr (lispm-comfyui-tools--ctx-resolve ctx operation 'node))))
+         (setf (lispm-comfyui-node-title node) (alist-get 'title operation))
+         (push (format "titled %s" (alist-get 'node operation))
+               (lispm-comfyui-tools--ctx-done ctx))))
+      ("move"
+       (let ((node (cdr (lispm-comfyui-tools--ctx-resolve ctx operation 'node))))
+         (setf (lispm-comfyui-node-x node) (alist-get 'x operation)
+               (lispm-comfyui-node-y node) (alist-get 'y operation))
+         (push (format "moved %s" (alist-get 'node operation))
+               (lispm-comfyui-tools--ctx-done ctx))))
+      ("unpack"
+       (pcase-let ((`(,graph . ,node) (lispm-comfyui-tools--ctx-resolve ctx operation 'node)))
+         (let ((nodes (lispm-comfyui-graph-unpack graph (lispm-comfyui-tools--ctx-server ctx) node)))
+           (push (format "unpacked %s into %s" (alist-get 'node operation)
+                         (mapconcat (lambda (n) (format "#%s" (lispm-comfyui-node-id n))) nodes ", "))
+                 (lispm-comfyui-tools--ctx-done ctx)))))
+      (_ (signal 'lispm-comfyui-error (list (format "No operation %S" op)))))))
+
+(defun lispm-comfyui-tools--place-added (ctx operations)
+  "Auto-place nodes added in CTX unless explicitly moved by OPERATIONS."
+  (let ((root (lispm-comfyui-tools--ctx-root ctx))
+        (references (lispm-comfyui-tools--ctx-references ctx))
+        (added (lispm-comfyui-tools--ctx-added ctx)))
+    (pcase-dolist (`(,graph . ,node) (reverse added))
+      (unless (seq-find (lambda (operation)
+                          (and (equal (alist-get 'op operation) "move")
+                               (eq (cdr (ignore-errors (lispm-comfyui-tools--resolve
+                                                        root references (alist-get 'node operation))))
+                                   node)))
+                        operations)
+        (lispm-comfyui-place graph node (and (eq graph lispm-comfyui--graph) (lispm-comfyui--node)))
+        (when (eq graph lispm-comfyui--graph)
+          (lispm-comfyui--clear-place node))))
+    (when-let* ((shown (seq-find (lambda (entry) (eq (car entry) lispm-comfyui--graph)) added)))
+      (setq lispm-comfyui--selected (lispm-comfyui-node-id (cdr shown))
+            lispm-comfyui--focus 0))))
+
 (defun lispm-comfyui-tools-apply (buffer operations)
   "Apply OPERATIONS, alists as the model sends them, to BUFFER's workflow.
 All or none: one failing leaves the workflow as it was.  Returns what
@@ -322,140 +486,19 @@ was done, a string."
     (let* ((types (lispm-comfyui--need-types))
            (server (lispm-comfyui-cached-types))
            (root lispm-comfyui--root)
-           (references (make-hash-table :test #'equal))
-           (added nil)
-           (done nil)
-           (resolve (lambda (operation key)
-                      (lispm-comfyui-tools--resolve root references (alist-get key operation))))
-           (subgraph-type (lambda (name)
-                            (or (and (gethash name types) name)
-                                (when-let* ((subgraph (seq-find (lambda (subgraph)
-                                                                  (equal (lispm-comfyui-subgraph-name subgraph) name))
-                                                                (lispm-comfyui-graph-subgraphs root))))
-                                  (lispm-comfyui-subgraph-id subgraph))
-                                name))))
+           (ctx (lispm-comfyui-tools--ctx-create
+                 :root root :server server :types types
+                 :references (make-hash-table :test #'equal))))
       (lispm-comfyui--change
         (seq-doseq (operation operations)
-          (setq types (lispm-comfyui-graph-types root server))
-          (let ((op (alist-get 'op operation)))
-            (pcase op
-              ("add"
-               (let* ((graph (if (alist-get 'in operation)
-                                 (let ((place (lispm-comfyui-tools--resolve
-                                               root references (format "%s:in" (alist-get 'in operation)))))
-                                   (car place))
-                               root))
-                      (node (lispm-comfyui-graph-add-node graph types
-                                                          (funcall subgraph-type (alist-get 'type operation)))))
-                 (when-let* ((title (alist-get 'title operation)))
-                   (setf (lispm-comfyui-node-title node) title))
-                 (when-let* ((ref (alist-get 'ref operation)))
-                   (puthash ref (cons graph node) references))
-                 (pcase-dolist (`(,name . ,value) (alist-get 'values operation))
-                   (lispm-comfyui-set-widget node types (symbol-name name) value))
-                 (push (cons graph node) added)
-                 (push (format "added #%s%s %s%s"
-                               (if (alist-get 'in operation) (format "%s:" (alist-get 'in operation)) "")
-                               (lispm-comfyui-node-id node) (alist-get 'type operation)
-                               (if (alist-get 'ref operation) (format " as %s" (alist-get 'ref operation)) ""))
-                       done)))
-              ("set"
-               (let ((node (cdr (funcall resolve operation 'node))))
-                 (lispm-comfyui-set-widget node types (alist-get 'name operation) (alist-get 'value operation))
-                 (push (format "set %s %s" (alist-get 'node operation) (alist-get 'name operation)) done)))
-              ("connect"
-               (pcase-let* ((`(,graph . ,from) (funcall resolve operation 'from_node))
-                            (`(,to-graph . ,to) (funcall resolve operation 'to_node))
-                            (output (alist-get 'from_output operation))
-                            (input (alist-get 'to_input operation)))
-                 (unless (eq graph to-graph)
-                   (signal 'lispm-comfyui-error
-                           (list "Linked nodes must be in the same graph: link through a subgraph's in or out")))
-                 ;; A subgraph's input or output named anew is made.
-                 (when (eql (lispm-comfyui-node-id from) lispm-comfyui-input-node)
-                   (let ((made (lispm-comfyui-tools--io-slot
-                                root graph from (format "%s" (or output input)) 
-                                (lispm-comfyui-input-type to types (lispm-comfyui-ensure-input to types input))
-                                'input)))
-                     (setq from (car made) output (cdr made))))
-                 (when (eql (lispm-comfyui-node-id to) lispm-comfyui-output-node)
-                   (let* ((index (if (integerp output) output (lispm-comfyui-output-index from output)))
-                          (made (lispm-comfyui-tools--io-slot
-                                 root graph to (format "%s" input)
-                                 (lispm-comfyui-slot-type (nth (or index 0) (lispm-comfyui-node-outputs from)))
-                                 'output)))
-                     (setq to (car made))))
-                 (lispm-comfyui-graph-connect graph types from (if (stringp output) output (or output 0))
-                                              to input)
-                 (push (format "linked %s.%s to %s.%s" (alist-get 'from_node operation) (or output 0)
-                               (alist-get 'to_node operation) input)
-                       done)))
-              ("disconnect"
-               (pcase-let* ((`(,graph . ,node) (funcall resolve operation 'node))
-                            (index (or (lispm-comfyui-input-index node (alist-get 'input operation))
-                                       (signal 'lispm-comfyui-error
-                                               (list (format "Node %s has no input %s" (alist-get 'node operation)
-                                                             (alist-get 'input operation)))))))
-                 (lispm-comfyui-graph-disconnect graph node index)
-                 (push (format "unlinked %s.%s" (alist-get 'node operation) (alist-get 'input operation)) done)))
-              ("remove"
-               (pcase-let ((`(,graph . ,node) (funcall resolve operation 'node)))
-                 (lispm-comfyui-remove-node graph node)
-                 (setq added (seq-remove (lambda (entry) (eq (cdr entry) node)) added))
-                 (push (format "removed %s" (alist-get 'node operation)) done)))
-              ("mode"
-               (let ((node (cdr (funcall resolve operation 'node)))
-                     (mode (alist-get 'mode operation)))
-                 (setf (lispm-comfyui-node-mode node)
-                       (pcase mode ("bypass" 4) ("mute" 2) ("normal" 0)
-                              (_ (signal 'lispm-comfyui-error
-                                         (list (format "A mode is normal, bypass or mute, not %s" mode))))))
-                 (push (format "made %s %s" (alist-get 'node operation) mode) done)))
-              ("title"
-               (let ((node (cdr (funcall resolve operation 'node))))
-                 (setf (lispm-comfyui-node-title node) (alist-get 'title operation))
-                 (push (format "titled %s" (alist-get 'node operation)) done)))
-              ("move"
-               (let ((node (cdr (funcall resolve operation 'node))))
-                 (setf (lispm-comfyui-node-x node) (alist-get 'x operation)
-                       (lispm-comfyui-node-y node) (alist-get 'y operation))
-                 (push (format "moved %s" (alist-get 'node operation)) done)))
-              ("subgraph"
-               (let* ((places (mapcar (lambda (value) (lispm-comfyui-tools--resolve root references value))
-                                      (alist-get 'nodes operation)))
-                      (graph (car (car places))))
-                 (unless (and places (seq-every-p (lambda (place) (eq (car place) graph)) places))
-                   (signal 'lispm-comfyui-error (list "A subgraph is made of nodes of one graph")))
-                 (let ((node (lispm-comfyui-graph-convert-to-subgraph
-                              graph server (mapcar #'cdr places) (alist-get 'name operation))))
-                   (when-let* ((ref (alist-get 'ref operation)))
-                     (puthash ref (cons graph node) references))
-                   (push (format "made the subgraph node #%s" (lispm-comfyui-node-id node)) done))))
-              ("unpack"
-               (pcase-let ((`(,graph . ,node) (funcall resolve operation 'node)))
-                 (let ((nodes (lispm-comfyui-graph-unpack graph server node)))
-                   (push (format "unpacked %s into %s" (alist-get 'node operation)
-                                 (mapconcat (lambda (node) (format "#%s" (lispm-comfyui-node-id node))) nodes ", "))
-                         done))))
-              (_ (signal 'lispm-comfyui-error (list (format "No operation %S" op)))))))
-        ;; New nodes go where their links lead, those placed by a
-        ;; move staying where they were put.
-        (pcase-dolist (`(,graph . ,node) (reverse added))
-          (unless (seq-find (lambda (operation)
-                              (and (equal (alist-get 'op operation) "move")
-                                   (eq (cdr (ignore-errors (lispm-comfyui-tools--resolve
-                                                            root references (alist-get 'node operation))))
-                                       node)))
-                            operations)
-            (lispm-comfyui-place graph node (and (eq graph lispm-comfyui--graph) (lispm-comfyui--node)))
-            (when (eq graph lispm-comfyui--graph)
-              (lispm-comfyui--clear-place node))))
-        (when-let* ((shown (seq-find (lambda (entry) (eq (car entry) lispm-comfyui--graph)) added)))
-          (setq lispm-comfyui--selected (lispm-comfyui-node-id (cdr shown))
-                lispm-comfyui--focus 0)))
-      (when added (lispm-comfyui--fit) (lispm-comfyui--draw))
+          (setf (lispm-comfyui-tools--ctx-types ctx) (lispm-comfyui-graph-types root server))
+          (lispm-comfyui-tools--apply-op ctx operation))
+        (lispm-comfyui-tools--place-added ctx operations))
+      (when (lispm-comfyui-tools--ctx-added ctx)
+        (lispm-comfyui--fit)
+        (lispm-comfyui--draw))
       (let ((missing (lispm-comfyui-tools--missing root (lispm-comfyui--types))))
-        (concat (string-join (nreverse done) "; ") "."
+        (concat (string-join (nreverse (lispm-comfyui-tools--ctx-done ctx)) "; ") "."
                 (if missing (concat "\nStill missing: " (string-join missing "; ") ".") ""))))))
 
 (defun lispm-comfyui-tools--missing (root types)

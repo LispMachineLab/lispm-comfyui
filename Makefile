@@ -16,8 +16,11 @@ LISPM_KERNEL ?= ../lispm-kernel/lisp
 LOAD_PATH = -L . -L $(LISPM_UI) $(foreach dir,$(WEBSOCKET),-L $(dir)) \
 	$(foreach dir,$(wildcard $(LISPM_AUTH) $(LISPM_KERNEL) $(LISPM_AGENT)),-L $(dir))
 
-FILES = lispm-comfyui-graph.el lispm-comfyui-prompt.el lispm-comfyui-client.el lispm-comfyui-canvas.el \
-	lispm-comfyui-settings.el lispm-comfyui.el
+FILES = lispm-comfyui-types.el lispm-comfyui-graph-model.el lispm-comfyui-subgraph.el \
+	lispm-comfyui-graph.el lispm-comfyui-prompt.el lispm-comfyui-client.el \
+	lispm-comfyui-canvas.el lispm-comfyui-settings.el lispm-comfyui-view.el \
+	lispm-comfyui-edit.el lispm-comfyui-run.el lispm-comfyui-workflows.el \
+	lispm-comfyui-input.el lispm-comfyui.el
 TOOLS = lispm-comfyui-tools.el
 
 .PHONY: test compile
