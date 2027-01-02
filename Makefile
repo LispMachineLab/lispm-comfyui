@@ -13,7 +13,7 @@ LISPM_UI ?= ../lispm-ui
 # LispM Auth and Kernel, which LispM Agent loads when its tools are tested.
 LISPM_AUTH ?= ../lispm-auth
 LISPM_KERNEL ?= ../lispm-kernel/lisp
-LOAD_PATH = -L . -L $(LISPM_UI) $(foreach dir,$(WEBSOCKET),-L $(dir)) \
+LOAD_PATH = -L . $(foreach dir,$(wildcard $(LISPM_UI) $(LISPM_UI)/src $(LISPM_UI)/src/*),-L $(dir)) $(foreach dir,$(WEBSOCKET),-L $(dir)) \
 	$(foreach dir,$(wildcard $(LISPM_AUTH) $(LISPM_KERNEL) $(LISPM_AGENT)),-L $(dir))
 
 FILES = lispm-comfyui-types.el lispm-comfyui-graph-model.el lispm-comfyui-subgraph.el \
